@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><script src="/local-api.js"></script><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Money report</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+#app{max-width:820px;margin:0 auto;padding:16px 16px 40px}
+h1{font-size:24px;margin:0}h2{font-size:13px;margin:22px 0 6px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
+.mu,small{color:var(--mut)}.card{padding:18px}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0}.sum div{border:1px solid var(--line);border-radius:12px;padding:10px}.sum b{display:block;font-size:20px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:600;font-size:12px}
+.n{text-align:right;white-space:nowrap}.income{color:var(--ok)}.expense{color:var(--bad)}.blk{break-inside:avoid;margin-bottom:14px}.blk h3{margin:12px 0 4px;font-size:15px}
+.tot td{font-weight:700;border-top:2px solid var(--ink)}
+.ctl{display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap}.ctl select{padding:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:700;min-height:42px;padding:0 18px;border:0;color:var(--onacc);cursor:pointer}
+.sig{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:60px}.sig div{border-top:1px solid var(--ink);padding-top:6px;text-align:center;font-size:13px}
+.rc{break-inside:avoid;margin:10px 1% 10px 0;display:inline-block;width:48%;vertical-align:top}.rc img{width:100%;border:1px solid var(--line)}.rc figcaption{font-size:12px;color:var(--mut)}
+@media print{body{background:#fff;color:#000}.noprint{display:none!important}.card{border:0;box-shadow:none;background:#fff;padding:0;animation:none}.income,.expense{color:#000}}
+</style><link rel="stylesheet" href="app.css"></head><body>
+<header class="bar noprint"><b class="brand">Team Desk</b><span style="flex:1"></span><select id="cur" onchange="setCur(this.value)"><option>USD</option><option>KHR</option></select><select id="lang" onchange="setLang(this.value)"></select></header>
+<div id="app"></div><script src="i18n.js"></script>
+<script>
+const $=id=>document.getElementById(id),q=new URLSearchParams(location.search),T=localStorage.getItem("td_token"),G=q.get("group");
+if(!T)location.href="/";
+let view=q.get("view")==="group"?"group":"day";
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function draw(){
+  const f=q.get("from")||(G?"2000-01-01":""),t=q.get("to")||(G?"2999-12-31":"");
+  const r=await fetch("/api/finance?"+[f&&"from="+f,t&&"to="+t,G&&"group="+G].filter(Boolean).join("&"),{headers:{authorization:"Bearer "+T}});
+  if(r.status===401||r.status===403){localStorage.clear();return location.href="/"}
+  const F=window.FD=await r.json(),tt=F.totals,sg=l=>(l.type==="expense"?"−":"+")+fmt(l.amount);
+  const head='<tr><th>Date</th><th>Item</th><th>Category</th><th>Group</th><th class="n">Amount</th></tr>';
+  const rowH=l=>`<tr><td>${l.date}</td><td>${esc(l.note||"")}</td><td><span>${l.category}</span></td><td>${esc(l.gname||"")}</td><td class="n ${l.type}">${sg(l)}</td></tr>`;
+  const sums=rows=>{const i=rows.filter(x=>x.type==="income").reduce((n,x)=>n+x.amount,0),e=rows.filter(x=>x.type==="expense").reduce((n,x)=>n+x.amount,0);return `<tr class="tot"><td colspan="4">Total</td><td class="n">${i?"+"+fmt(i)+" ":""}${e?"−"+fmt(e):""}</td></tr>`};
+  const kf=view==="day"?(l=>l.date):(l=>l.gname||"No group"),B={};F.rows.forEach(l=>(B[kf(l)]=B[kf(l)]||[]).push(l));
+  const period=G&&F.from==="2000-01-01"?"":F.from===F.to?F.from:F.from+" → "+F.to;
+  $("app").innerHTML=`<div class="card">
+  <div class="ctl noprint"><small>Show details by</small><select onchange="view=this.value;draw()"><option value="day"${view==="day"?" selected":""}>Day</option><option value="group"${view==="group"?" selected":""}>Group</option></select><button onclick="window.print()">Print</button><button class="g" onclick="addReceipts()">Include receipts</button></div>
+  <h1>${esc(F.company)}</h1><p class="mu"><span>Money report</span>${F.group?" · "+esc(F.group):""}${period?" · "+period:""}</p>
+  <div class="sum"><div><small>Income</small><b>${fmt(tt.income)}</b></div><div><small>Expenses</small><b>${fmt(tt.expense)}</b></div>${G?"":`<div><small>Salaries paid</small><b>${fmt(tt.salaries)}</b></div>`}<div><small>Profit</small><b>${fmt(tt.profit)}</b></div></div>
+  <h2>By group</h2><table><tr><th>Group</th><th class="n">Income</th><th class="n">Expenses</th><th class="n">Items</th></tr>${F.byGroup.map(x=>`<tr><td>${esc(x.name)}</td><td class="n">${fmt(x.income)}</td><td class="n">${fmt(x.expense)}</td><td class="n">${x.items}</td></tr>`).join("")||'<tr><td colspan="4" class="mu">–</td></tr>'}</table>
+  <h2>By category</h2><table><tr><th>Category</th><th class="n">Income</th><th class="n">Expenses</th></tr>${F.byCategory.map(x=>`<tr><td><span>${x.name}</span></td><td class="n">${fmt(x.income)}</td><td class="n">${fmt(x.expense)}</td></tr>`).join("")||'<tr><td colspan="3" class="mu">–</td></tr>'}</table>
+  <h2>Details</h2>${Object.keys(B).sort().map(k=>`<div class="blk"><h3>${esc(k)}</h3><table>${head}${B[k].map(rowH).join("")}${sums(B[k])}</table></div>`).join("")||'<p class="mu">–</p>'}
+  ${F.salaries.length?`<h2>Salaries paid</h2><table><tr><th>Name</th><th>Month</th><th>Date</th><th class="n">Net</th></tr>${F.salaries.map(s=>`<tr><td>${esc(s.name)}</td><td>${s.month}</td><td>${s.date}</td><td class="n">${fmt(s.net)}</td></tr>`).join("")}</table>`:""}
+  <div id="rcp"></div><div class="sig"><div>Prepared by</div><div>Approved by</div></div></div>`;
+  afterDraw();
+}
+async function addReceipts(){
+  const H={headers:{authorization:"Bearer "+T}},box=$("rcp");box.innerHTML="…";let html="";
+  for(const l of window.FD.rows.filter(r=>r.att>0)){const list=await (await fetch(`/api/ledger/${l.id}/attachments`,H)).json();
+    for(const a of list){const u=URL.createObjectURL(await (await fetch("/api/attachments/"+a.id,H)).blob());
+      html+=`<figure class="rc"><img src="${u}" alt=""><figcaption>${l.date} · ${esc(l.note||l.category)} · ${l.type==="expense"?"−":"+"}${fmt(l.amount)}</figcaption></figure>`}}
+  box.innerHTML=html?'<h2>Receipts</h2>'+html:'<p class="mu">–</p>';afterDraw();
+}
+draw();
+</script></body></html>
