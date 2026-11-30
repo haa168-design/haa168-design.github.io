@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><script src="/local-api.js"></script><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Team Desk</title>
+<style>
+:root{--bg:#f4f6f2;--card:#fff;--ink:#14302a;--mut:#62756e;--line:#dce3dd;--acc:#0f6b5c;--onacc:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1b18;--card:#172622;--ink:#e6efeb;--mut:#93a8a0;--line:#2a3d37;--acc:#4cc2a8;--onacc:#0b1a16}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Noto Sans Khmer",sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#app{max-width:480px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+h1{font-size:22px;margin:4px 0 12px}h2{font-size:16px;margin:0 0 8px}small,.mu{color:var(--mut)}
+input,select{font:inherit;width:100%;padding:10px;margin:4px 0 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:700;width:100%;min-height:48px;border:0;border-radius:10px;background:var(--acc);color:var(--onacc);margin-top:4px}
+button.g{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.kv{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)}
+</style><link rel="stylesheet" href="app.css"><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#0f766e"><link rel="apple-touch-icon" href="/icon-180.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Team Desk"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"></head><body><header class="bar"><b class="brand">Team Desk</b><span style="flex:1"></span><select id="cur" onchange="setCur(this.value)"><option>USD</option><option>KHR</option></select><select id="lang" onchange="setLang(this.value)"></select></header><div id="app"></div><script src="i18n.js"></script><script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}))</script>
+<script>
+let T=localStorage.getItem("td_token"),ME=localStorage.getItem("td_name");
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])),money=n=>fmt(n);
+async function api(p,o={}){
+  const r=await fetch("/api/"+p,{method:o.method||"GET",headers:{"content-type":"application/json",...(T?{authorization:"Bearer "+T}:{})},body:o.body?JSON.stringify(o.body):undefined});
+  const j=await r.json().catch(()=>({}));
+  if(r.status===401&&T){logout();throw Error(j.error)}
+  if(!r.ok)throw Error(j.error||"Something went wrong");return j}
+const act=async f=>{try{await f();toast(tr1("Saved"));main()}catch(e){toast(e.message,1)}};
+function logout(){localStorage.clear();T=null;login()}
+function login(){$("app").innerHTML=`<h1>Team Desk</h1><div class="card"><label>Name<input id="n" autocomplete="username"></label><label>PIN<input id="p" type="password" inputmode="numeric" autocomplete="current-password"></label><button onclick="go()">Log in</button></div>`;afterDraw()}
+async function go(){try{const r=await api("login",{method:"POST",body:{name:$("n").value,pin:$("p").value}});T=r.token;ME=r.name;localStorage.setItem("td_token",T);localStorage.setItem("td_name",ME);localStorage.setItem("td_role",r.role);if(r.role==="owner")return location.href="/app/";main()}catch(e){alert(e.message)}}
+const gps=()=>new Promise(r=>navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>r({lat:p.coords.latitude,lng:p.coords.longitude}),()=>r({}),{timeout:8000,enableHighAccuracy:true}):r({}));
+async function main(){
+  if(T&&localStorage.getItem("td_role")==="owner")return location.href="/app/";
+  if(!T)return login();
+  const [a,tasks,p,leaves,fa]=await Promise.all([api("today"),api("tasks"),api("payslip"),api("leaves"),api("fuel/assets").catch(()=>[])]);
+  const d=new Date().toISOString().slice(0,10);
+  $("app").innerHTML=`<h1>Hi ${esc(ME)}</h1>
+  <div class="card"><h2>Today</h2><p class="mu">${a?`Status: <b>${a.status}</b> · In ${a.check_in||"–"} · Out ${a.check_out||"–"}`:"Not checked in yet"}</p>
+  <div class="two"><button ${a&&a.check_in?"disabled":""} onclick="act(async()=>api('checkin',{method:'POST',body:await gps()}))">Check in</button><button class="g" onclick="act(()=>api('checkout',{method:'POST',body:{}}))">Check out</button></div></div>
+  <div class="card"><h2>My pay this month</h2>${p?`<div class="kv"><span>Present / late / absent</span><b>${p.present} / ${p.late} / ${p.absent}</b></div><div class="kv"><span>Loan repayment</span><b>${money(p.loan_repaid)}</b></div><div class="kv"><span>Loan balance</span><b>${money(p.loan_balance)}</b></div><div class="kv"><span>Net salary</span><b>${money(p.net)}</b></div><small>${p.paid?"Paid":"Not paid yet"}</small> · <a href="payslip.html?month=${p.month}" style="color:var(--acc);font-weight:700">Payslip</a>`:"<p class=mu>No data</p>"}</div>
+  <div class="card"><h2>My tasks</h2>${tasks.filter(t=>t.status!=="done").map(t=>`<div class="kv"><span>${esc(t.title)}<br><small>due ${t.due}</small></span><button class="g" style="width:90px;min-height:40px" onclick="act(()=>api('tasks/${t.id}',{method:'PATCH',body:{status:'done'}}))">Done</button></div>`).join("")||"<p class=mu>No open tasks</p>"}</div>
+  ${fa.length?`<div class="card"><h2>Diesel used</h2><select id="fa">${fa.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select><input id="fl" type="number" step="any" inputmode="decimal" placeholder="Liters"><input id="fm" type="number" step="any" placeholder="Meter reading (optional)"><input id="fn" placeholder="Note"><button onclick="act(()=>api('fuel/use',{method:'POST',body:{asset_id:+$('fa').value,liters:+$('fl').value,meter:$('fm').value===''?null:+$('fm').value,note:$('fn').value}}))">Save diesel use</button></div>`:""}
+  <div class="card"><h2>Ask for leave</h2><select id="lt"><option>Annual</option><option>Sick</option><option>Unpaid</option></select><input id="lf" type="date" value="${d}"><input id="le" type="date" value="${d}"><input id="lr" placeholder="Reason"><button onclick="act(()=>api('leaves',{method:'POST',body:{type:$('lt').value,from_date:$('lf').value,to_date:$('le').value,reason:$('lr').value}}))">Send request</button>
+  ${leaves.slice(0,3).map(l=>`<p class="mu" style="margin:6px 0 0">${l.from_date} → ${l.to_date}: <b>${l.status}</b></p>`).join("")}</div>
+  <button class="g" onclick="logout()">Log out</button>`;afterDraw()}
+main().catch(()=>login());
+</script></body></html>
