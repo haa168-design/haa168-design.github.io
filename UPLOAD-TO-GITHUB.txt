@@ -1,0 +1,12 @@
+TEAM DESK PHONE SITE — GITHUB PAGES UPLOAD
+
+1. Open the repository: https://github.com/haa168-design/haa168-design.github.io
+2. Upload the CONTENTS of this folder to the repository root on the main branch.
+   Do not put the files inside a folder named local-site.
+3. Commit the upload and wait for GitHub Pages to finish deploying.
+4. Confirm these files open without a 404:
+   https://haa168-design.github.io/vendor/sql-wasm.js
+   https://haa168-design.github.io/vendor/sql-wasm.wasm
+
+The repository root must contain index.html, app/, and vendor/.
+The vendor folder must contain both sql-wasm.js and sql-wasm.wasm.
