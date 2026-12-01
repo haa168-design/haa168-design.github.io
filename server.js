@@ -2,8 +2,12 @@ process.env.TZ = process.env.TZ || "Asia/Phnom_Penh";
 const express = require("express"), Database = require("better-sqlite3"), jwt = require("jsonwebtoken"), bcrypt = require("bcryptjs");
 const fs = require("fs"), os = require("os"), path = require("path");
 
-const db = new Database(process.env.DB || "teamdesk.db");
+const APP_DIR = typeof __dirname === "string" ? __dirname : process.cwd();
+const PUBLIC_DIR = path.join(APP_DIR, "public");
+const db = new Database(process.env.DB || path.join(APP_DIR, "teamdesk.db"), { timeout: 5000 });
 db.pragma("journal_mode=WAL");
+db.pragma("synchronous=NORMAL");
+db.pragma("busy_timeout=5000");
 const SECRET = process.env.JWT_SECRET || "change-me-in-production";
 if (!process.env.JWT_SECRET && process.env.NODE_ENV === "production") throw new Error("Set JWT_SECRET to a long, random value before running Team Desk in production.");
 if (process.env.NODE_ENV === "production" && process.env.JWT_SECRET.length < 32) throw new Error("JWT_SECRET must be at least 32 characters in production.");
@@ -111,11 +115,26 @@ for (const p of all("SELECT * FROM payments WHERE amount IS NULL OR staff_name I
 
 /* ---- app ---- */
 const app = express();
-app.use(express.json());
+app.disable?.("x-powered-by");
+const proxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
+if (!Number.isInteger(proxyHops) || proxyHops < 0 || proxyHops > 3) throw new Error("TRUST_PROXY_HOPS must be a number from 0 to 3.");
+if (proxyHops) app.set?.("trust proxy", proxyHops);
+app.use((req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("X-Frame-Options", "DENY");
+  res.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (req.path.startsWith("/api/")) res.set("Cache-Control", "no-store");
+  next();
+});
+app.use(express.json({ limit: "1mb" }));
 // The React owner app lives in public/app (built from client/). Return a clear setup message if its build is missing.
-app.get(["/app", "/app/"], (req, res, next) => fs.existsSync(path.join(process.cwd(), "public/app/index.html"))
+app.get(["/app", "/app/"], (req, res, next) => fs.existsSync(path.join(PUBLIC_DIR, "app", "index.html"))
   ? next() : res.status(503).type("text").send("Owner dashboard is not built. Run npm install and npm run build inside client/."));
-app.use(express.static("public"));
+app.use(express.static(PUBLIC_DIR));
+app.get("/api/health", (req, res) => {
+  try { db.prepare("SELECT 1").get(); res.json({ ok: true, service: "Team Desk", database: "ok" }); }
+  catch { res.status(503).json({ ok: false, service: "Team Desk", database: "unavailable" }); }
+});
 const auth = roles => (req, res, next) => {
   try { req.u = jwt.verify((req.headers.authorization || "").slice(7), SECRET); } catch { return res.status(401).json({ error: "Please log in again" }); }
   if (+req.u.session_version !== (+settings().session_version || 1)) return res.status(401).json({ error: "Your session has ended. Please sign in again" });
@@ -125,12 +144,24 @@ const auth = roles => (req, res, next) => {
 const ow = auth(["owner"]), any = auth();
 const own = req => req.u.role === "owner" && req.body.user_id ? +req.body.user_id : req.u.id;
 
-const tries = {};
+const tries = new Map(), LOGIN_WINDOW_MS = 15 * 60 * 1000, MAX_LOGIN_TRIES = 10, MAX_TRACKED_IPS = 4096;
+function pruneLoginTries(now) {
+  for (const [ip, times] of tries) {
+    const recent = times.filter(t => now - t < LOGIN_WINDOW_MS);
+    if (recent.length) tries.set(ip, recent); else tries.delete(ip);
+  }
+  while (tries.size > MAX_TRACKED_IPS) tries.delete(tries.keys().next().value);
+}
 app.post("/api/login", (req, res) => {
-  const t = tries[req.ip] = (tries[req.ip] || []).filter(x => Date.now() - x < 9e5);
-  if (t.length >= 10) return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
-  const u = one("SELECT * FROM users WHERE name=? AND active=1", String(req.body.name || ""));
-  if (!u || !bcrypt.compareSync(String(req.body.pin || ""), u.pin_hash)) { t.push(Date.now()); return res.status(401).json({ error: "Wrong name or PIN" }); }
+  const now = Date.now(), ip = String(req.ip || "unknown"), body = req.body || {};
+  const t = (tries.get(ip) || []).filter(x => now - x < LOGIN_WINDOW_MS);
+  if (t.length >= MAX_LOGIN_TRIES) return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes." });
+  const u = one("SELECT * FROM users WHERE name=? AND active=1", String(body.name || ""));
+  if (!u || !bcrypt.compareSync(String(body.pin || ""), u.pin_hash)) {
+    t.push(now); tries.set(ip, t); if (tries.size > MAX_TRACKED_IPS) pruneLoginTries(now);
+    return res.status(401).json({ error: "Wrong name or PIN" });
+  }
+  tries.delete(ip);
   res.json({ token: jwt.sign({ id: u.id, name: u.name, role: u.role, session_version: +settings().session_version || 1 }, SECRET, { expiresIn: "12h" }), name: u.name, role: u.role });
 });
 
@@ -614,12 +645,34 @@ app.get("/api/audit", ow, (req, res) => res.json(all("SELECT * FROM audit ORDER 
 
 // daily Telegram summary (needs TELEGRAM_TOKEN and TELEGRAM_CHAT); time from SUMMARY_TIME, default 20:00
 let lastSummary = "";
-setInterval(() => {
+const summaryTimer = setInterval(() => {
   const d = today(); if (hhmm() !== (process.env.SUMMARY_TIME || "20:00") || lastSummary === d) return; lastSummary = d;
   const r = all("SELECT type,SUM(amount) s FROM ledger WHERE date=? GROUP BY type", d), inc = (r.find(x => x.type === "income") || {}).s || 0, exp = (r.find(x => x.type === "expense") || {}).s || 0;
   const a = all("SELECT status,COUNT(*) n FROM attendance WHERE date=? GROUP BY status", d).map(x => x.status + " " + x.n).join(", ");
   tg(`📊 ${settings().company} · ${d}\nIncome $${inc.toFixed(2)} · Expenses $${exp.toFixed(2)} · Net $${(inc - exp).toFixed(2)}\nAttendance: ${a || "no records"}${fuelLine()}`);
 }, 30000);
 
-app.use((e, req, res, next) => res.status(500).json({ error: e.message }));
-app.listen(process.env.PORT || 3000, () => console.log("Team Desk running on port " + (process.env.PORT || 3000)));
+app.use((e, req, res, next) => {
+  if (res.headersSent) return next(e);
+  const status = Number(e.status || e.statusCode), clientError = status === 400 || status === 413 || status === 415;
+  console.error("Request failed:", e);
+  res.status(clientError ? status : 500).json({ error: clientError ? e.message : "The server could not complete that request." });
+});
+const port = Number(process.env.PORT || 3000);
+const server = app.listen(port, () => console.log("Team Desk running on port " + port));
+if (server && typeof process.once === "function") {
+  let shuttingDown = false;
+  const shutdown = signal => {
+    if (shuttingDown) return;
+    shuttingDown = true; clearInterval(summaryTimer);
+    console.log(signal + " received; waiting for active requests to finish.");
+    server.close(error => {
+      try { db.close(); } catch {}
+      if (error) { console.error("Shutdown failed:", error); process.exitCode = 1; }
+    });
+    const forceExit = setTimeout(() => { console.error("Forcing shutdown after timeout."); process.exit(1); }, 10000);
+    forceExit.unref?.();
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+}

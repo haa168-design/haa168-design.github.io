@@ -24,7 +24,7 @@ async function api(p,o={}){
   if(r.status===401&&T){logout();throw Error(j.error)}
   if(!r.ok)throw Error(j.error||"Something went wrong");return j}
 const act=async f=>{try{await f();toast(tr1("Saved"));main()}catch(e){toast(e.message,1)}};
-function logout(){localStorage.clear();T=null;login()}
+function logout(){["td_token","td_name","td_role"].forEach(k=>localStorage.removeItem(k));T=null;ME=null;login()}
 function login(){$("app").innerHTML=`<h1>Team Desk</h1><div class="card"><label>Name<input id="n" autocomplete="username"></label><label>PIN<input id="p" type="password" inputmode="numeric" autocomplete="current-password"></label><button onclick="go()">Log in</button></div>`;afterDraw()}
 async function go(){try{const r=await api("login",{method:"POST",body:{name:$("n").value,pin:$("p").value}});T=r.token;ME=r.name;localStorage.setItem("td_token",T);localStorage.setItem("td_name",ME);localStorage.setItem("td_role",r.role);if(r.role==="owner")return location.href="/app/";main()}catch(e){alert(e.message)}}
 const gps=()=>new Promise(r=>navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>r({lat:p.coords.latitude,lng:p.coords.longitude}),()=>r({}),{timeout:8000,enableHighAccuracy:true}):r({}));
